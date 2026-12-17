@@ -74,6 +74,7 @@ def launch():
             return inst
         except oci.exceptions.ServiceError as e:
             log("no room:", shape, cpus or "", "-", e.message)
+            time.sleep(8)  # avoid Oracle rate limits
     return None
 
 
@@ -85,6 +86,6 @@ while True:
         break
     if time.time() > deadline:
         sys.exit(0)  # next scheduled run continues
-    time.sleep(60)
+    time.sleep(90)
 attach_ip(inst)
 open(os.environ.get("GITHUB_OUTPUT", "/dev/null"), "a").write("done=true\n")
