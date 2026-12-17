@@ -25,3 +25,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+      - name: SERVER READY (red on purpose so GitHub emails you)
+        if: steps.bot.outputs.done == 'true'
+        run: |
+          echo "::error::SERVER READY at 130.210.119.187 - tell Claude 'server ready'"
+          exit 1
