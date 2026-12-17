@@ -77,10 +77,14 @@ def launch():
     return None
 
 
-inst = existing()
-if inst is None:
-    inst = launch()
-if inst is None:
-    sys.exit(0)  # try again next run
+# Keep trying every minute for LOOP_MINUTES, so checks don't depend on GitHub's cron timing.
+deadline = time.time() + 60 * float(os.environ.get("LOOP_MINUTES", "0"))
+while True:
+    inst = existing() or launch()
+    if inst is not None:
+        break
+    if time.time() > deadline:
+        sys.exit(0)  # next scheduled run continues
+    time.sleep(60)
 attach_ip(inst)
 open(os.environ.get("GITHUB_OUTPUT", "/dev/null"), "a").write("done=true\n")
