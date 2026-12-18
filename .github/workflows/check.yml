@@ -12,17 +12,23 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - run: pip install --quiet oci==2.*
       - id: bot
         run: python3 bot.py
         env:
-          LOOP_MINUTES: "25"
+          LOOP_MINUTES: "50"
           OCI_BUNDLE: ${{ secrets.OCI_BUNDLE }}
       - if: steps.bot.outputs.done == 'true'
         run: gh workflow disable check.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - name: Start the next check (GitHub's schedule is unreliable)
+        if: success() && steps.bot.outputs.done != 'true'
+        run: gh workflow run check.yml --ref main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
