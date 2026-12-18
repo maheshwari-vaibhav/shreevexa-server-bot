@@ -20,9 +20,10 @@ jobs:
         run: python3 bot.py
         env:
           LOOP_MINUTES: "50"
+          MODE: upgrade   # first = first server + reserved IP; upgrade = extra Ampere server
           OCI_BUNDLE: ${{ secrets.OCI_BUNDLE }}
       - if: steps.bot.outputs.done == 'true'
-        run: gh workflow disable check.yml
+        run: gh workflow disable check.yml || true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -32,8 +33,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-      - name: SERVER READY (red on purpose so GitHub emails you)
+      - name: SERVER CREATED (red on purpose so GitHub emails you)
         if: steps.bot.outputs.done == 'true'
         run: |
-          echo "::error::SERVER READY at 130.210.119.187 - tell Claude 'server ready'"
+          echo "::error::Server created - see the bot step log above, then tell Claude"
           exit 1
