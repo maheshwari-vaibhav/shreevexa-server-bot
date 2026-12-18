@@ -53,29 +53,62 @@ def attach_ip(inst):
     return True
 
 
+def capacity(ad):
+    """Asks Oracle which free sizes have room. Not a launch, so it doesn't hit the launch rate limit."""
+    M = oci.core.models
+    sa = [M.CreateCapacityReportShapeAvailabilityDetails(
+              instance_shape=shape,
+              instance_shape_config=M.CapacityReportInstanceShapeConfig(ocpus=cpus, memory_in_gbs=4) if cpus else None)
+          for shape, cpus in TRIES]
+    try:
+        r = compute.create_compute_capacity_report(M.CreateComputeCapacityReportDetails(
+            compartment_id=T, availability_domain=ad, shape_availabilities=sa)).data
+        return [a.availability_status for a in r.shape_availabilities]
+    except oci.exceptions.ServiceError as e:
+        log("capacity report unavailable:", e.status, e.message)
+        return None
+
+
+def launch_one(ad, sn, ud, shape, cpus):
+    d = oci.core.models.LaunchInstanceDetails(
+        compartment_id=T, availability_domain=ad, display_name=NAME, shape=shape,
+        source_details=oci.core.models.InstanceSourceViaImageDetails(
+            image_id=image_for(shape), boot_volume_size_in_gbs=50),
+        create_vnic_details=oci.core.models.CreateVnicDetails(
+            subnet_id=sn, assign_public_ip=False, hostname_label="web"),
+        metadata={"ssh_authorized_keys": b["ssh_pub"].strip(), "user_data": ud},
+        instance_options=oci.core.models.InstanceOptions(are_legacy_imds_endpoints_disabled=True))
+    if cpus:
+        d.shape_config = oci.core.models.LaunchInstanceShapeConfigDetails(ocpus=cpus, memory_in_gbs=4)
+    try:
+        inst = compute.launch_instance(d, retry_strategy=oci.retry.NoneRetryStrategy()).data
+        log("LAUNCHED", shape, cpus)
+        return inst
+    except oci.exceptions.ServiceError as e:
+        log("launch failed:", shape, cpus or "", "-", e.message)
+        return None
+
+
+AD = idn.list_availability_domains(T).data[0].name
+SN = subnet_id()
+UD = base64.b64encode(open(os.path.join(os.path.dirname(__file__), "user-data.sh"), "rb").read()).decode()
+rnd = 0
+
+
 def launch():
-    ad = idn.list_availability_domains(T).data[0].name
-    ud = base64.b64encode(open(os.path.join(os.path.dirname(__file__), "user-data.sh"), "rb").read()).decode()
-    sn = subnet_id()
-    for shape, cpus in TRIES:
-        d = oci.core.models.LaunchInstanceDetails(
-            compartment_id=T, availability_domain=ad, display_name=NAME, shape=shape,
-            source_details=oci.core.models.InstanceSourceViaImageDetails(
-                image_id=image_for(shape), boot_volume_size_in_gbs=50),
-            create_vnic_details=oci.core.models.CreateVnicDetails(
-                subnet_id=sn, assign_public_ip=False, hostname_label="web"),
-            metadata={"ssh_authorized_keys": b["ssh_pub"].strip(), "user_data": ud},
-            instance_options=oci.core.models.InstanceOptions(are_legacy_imds_endpoints_disabled=True))
-        if cpus:
-            d.shape_config = oci.core.models.LaunchInstanceShapeConfigDetails(ocpus=cpus, memory_in_gbs=4)
-        try:
-            inst = compute.launch_instance(d, retry_strategy=oci.retry.NoneRetryStrategy()).data
-            log("LAUNCHED", shape, cpus)
-            return inst
-        except oci.exceptions.ServiceError as e:
-            log("no room:", shape, cpus or "", "-", e.message)
-            time.sleep(8)  # avoid Oracle rate limits
-    return None
+    """One round: at most ONE launch request, so Oracle's per-tenant rate limit isn't hit."""
+    global rnd
+    rnd += 1
+    st = capacity(AD)
+    if st is not None:
+        log("capacity:", ", ".join(f"{s}{'-' + str(c) if c else ''}={x}" for (s, c), x in zip(TRIES, st)))
+        for (shape, cpus), x in zip(TRIES, st):
+            if x == "AVAILABLE":
+                return launch_one(AD, SN, UD, shape, cpus)
+        if rnd % 10:  # report can lag; every 10th round try a launch anyway
+            return None
+    shape, cpus = TRIES[(rnd // 10) % len(TRIES)] if st is not None else TRIES[rnd % len(TRIES)]
+    return launch_one(AD, SN, UD, shape, cpus)
 
 
 # Keep trying every minute for LOOP_MINUTES, so checks don't depend on GitHub's cron timing.
@@ -86,6 +119,6 @@ while True:
         break
     if time.time() > deadline:
         sys.exit(0)  # next scheduled run continues
-    time.sleep(90)
+    time.sleep(60)
 attach_ip(inst)
 open(os.environ.get("GITHUB_OUTPUT", "/dev/null"), "a").write("done=true\n")
